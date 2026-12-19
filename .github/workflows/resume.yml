@@ -40,17 +40,7 @@ jobs:
     outputs:
       input: ${{ steps.pick.outputs.input }}
     steps:
-      # actions/checkout cannot fetch from SHA-256 repositories, so fetch the ref directly.
-      - name: Checkout
-        env:
-          TOKEN: ${{ github.token }}
-        run: |
-          git init -q --object-format=sha256 .
-          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
-          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
-          git -c http.extraheader="AUTHORIZATION: basic $auth" fetch -q --depth 1 origin "$GITHUB_REF"
-          git checkout -q FETCH_HEAD
-          git log -1 --oneline
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-python@v7
         with:
@@ -79,17 +69,7 @@ jobs:
     needs: validate
     runs-on: ubuntu-latest
     steps:
-      # actions/checkout cannot fetch from SHA-256 repositories, so fetch the ref directly.
-      - name: Checkout
-        env:
-          TOKEN: ${{ github.token }}
-        run: |
-          git init -q --object-format=sha256 .
-          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
-          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
-          git -c http.extraheader="AUTHORIZATION: basic $auth" fetch -q --depth 1 origin "$GITHUB_REF"
-          git checkout -q FETCH_HEAD
-          git log -1 --oneline
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-python@v7
         with:
@@ -143,7 +123,7 @@ jobs:
         run: |
           tag="resume-$(date -u +%Y-%m-%d)-run${{ github.run_number }}"
           {
-            echo "Generated from commit ${GITHUB_SHA::12}."
+            echo "Generated from commit ${GITHUB_SHA::7}."
             echo
             echo "| File | Format |"
             echo "|---|---|"
@@ -157,6 +137,6 @@ jobs:
           } > notes.md
           gh release create "$tag" dist/* \
             --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_REF_NAME" \
+            --target "$GITHUB_SHA" \
             --title "Resume $(date -u +%Y-%m-%d) (#${{ github.run_number }})" \
             --notes-file notes.md
