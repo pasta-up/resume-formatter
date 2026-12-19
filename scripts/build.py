@@ -1,0 +1,284 @@
+#!/usr/bin/env python3
+"""Render a resume YAML file to ODT and PDF/A in several fonts.
+
+Usage: build.py INPUT.yml OUTDIR [--verify-fonts]
+
+For each font in FONTS this writes:
+  OUTDIR/resume_<key>.odt   editable OpenDocument (LibreOffice / OpenOffice / Word)
+  OUTDIR/resume_<key>.pdf   PDF/A-2b with embedded fonts
+
+Requires LibreOffice (`soffice`) on PATH. With --verify-fonts, `pdffonts`
+(poppler-utils) is used to confirm the requested font was embedded rather
+than silently substituted.
+"""
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from xml.sax.saxutils import escape, quoteattr
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from validate import check, load_resume  # noqa: E402
+
+# key -> (font family, generic family, body size pt). Add entries to publish more variants.
+FONTS = {
+    "times_new_roman": ("Times New Roman", "roman", 11.0),
+    "source_code_pro": ("Source Code Pro", "modern", 9.5),
+    "liberation_sans": ("Liberation Sans", "swiss", 10.5),
+}
+
+ACCENT = "#1f3a5f"
+TEXT_WIDTH_IN = 7.0  # 8.5in letter minus 0.75in margins
+MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
+PDF_FILTER = 'pdf:writer_pdf_Export:{"SelectPdfVersion":{"type":"long","value":"2"}}'
+
+
+def fmt_date(value):
+    if value in (None, "Present"):
+        return value or ""
+    year, _, month = str(value).partition("-")
+    return f"{MONTHS[int(month) - 1]} {year}" if month else year
+
+
+def date_range(start, end):
+    return f"{fmt_date(start)} – {fmt_date(end)}"
+
+
+def t(value):
+    return escape(str(value))
+
+
+def link(url, label):
+    return f'<text:a xlink:type="simple" xlink:href={quoteattr(url)}>{t(label)}</text:a>'
+
+
+def para(style, content):
+    return f'<text:p text:style-name="{style}">{content}</text:p>'
+
+
+def heading(title):
+    return f'<text:h text:style-name="Section" text:outline-level="1">{t(title)}</text:h>'
+
+
+def bullets(items):
+    lis = "".join(f"<text:list-item>{para('Bullet', t(i))}</text:list-item>" for i in items)
+    return f'<text:list text:style-name="Bullets">{lis}</text:list>'
+
+
+def body_xml(r):
+    out = []
+    pi = r["personal-info"]
+    out.append(para("Name", t(pi["name"])))
+    if pi.get("title"):
+        out.append(para("Headline", t(pi["title"])))
+    contact = [link(f"mailto:{pi['email']}", pi["email"])]
+    contact += [t(pi[k]) for k in ("phone", "location") if pi.get(k)]
+    contact += [link(l["url"], l["label"]) for l in pi.get("links", [])]
+    out.append(para("Contact", "  |  ".join(contact)))
+
+    out.append(heading("Professional Summary"))
+    out.append(para("Summary", t(" ".join(r["professional-statement"].split()))))
+
+    out.append(heading("Technical Skills"))
+    for s in r["technical-skills"]:
+        out.append(para("Skill", f'<text:span text:style-name="Strong">{t(s["category"])}:</text:span> '
+                        + t(", ".join(s["skills"]))))
+
+    out.append(heading("Professional Experience"))
+    for job in r["employment-history"]:
+        out.append(para("EntryHead",
+                        f'<text:span text:style-name="Strong">{t(job["title"])}</text:span>'
+                        f'<text:tab/>{t(date_range(job["start-date"], job["end-date"]))}'))
+        meta = job["company"] + (f", {job['location']}" if job.get("location") else "")
+        out.append(para("EntryMeta", t(meta)))
+        if job.get("highlights"):
+            out.append(bullets(job["highlights"]))
+
+    out.append(heading("Education"))
+    for ed in r["education"]:
+        degree = ed["degree"] + (f", {ed['field']}" if ed.get("field") else "")
+        out.append(para("EntryHead",
+                        f'<text:span text:style-name="Strong">{t(degree)}</text:span>'
+                        f'<text:tab/>{t(fmt_date(ed.get("graduation-date")))}'))
+        meta = ed["institution"] + (f", {ed['location']}" if ed.get("location") else "")
+        out.append(para("EntryMetaLast", t(meta)))
+
+    if r.get("certifications"):
+        out.append(heading("Certifications"))
+        for c in r["certifications"]:
+            name = f'<text:span text:style-name="Strong">{t(c["name"])}</text:span>'
+            if c.get("issuer"):
+                name += f' — {t(c["issuer"])}'
+            out.append(para("Line", f'{name}<text:tab/>{t(fmt_date(c.get("date")))}'))
+
+    if r.get("projects"):
+        out.append(heading("Projects"))
+        for p in r["projects"]:
+            name = f'<text:span text:style-name="Strong">{t(p["name"])}</text:span>'
+            if p.get("url"):
+                name += " — " + link(p["url"], p["url"].split("://", 1)[-1])
+            out.append(para("EntryHead", name))
+            out.append(para("EntryMetaLast", t(p["description"])))
+    return "\n".join(out)
+
+
+def styles_xml(size):
+    def pt(scale):
+        return f"{size * scale:.1f}pt"
+
+    return f"""
+  <style:default-style style:family="paragraph">
+   <style:paragraph-properties fo:margin-top="0in" fo:margin-bottom="0in" fo:line-height="115%"/>
+   <style:text-properties style:font-name="Body" fo:font-size="{pt(1)}" fo:language="en" fo:country="US" fo:color="#222222"/>
+  </style:default-style>
+  <style:style style:name="Standard" style:family="paragraph" style:class="text"/>
+  <style:style style:name="Name" style:family="paragraph" style:parent-style-name="Standard">
+   <style:paragraph-properties fo:text-align="center" fo:line-height="100%"/>
+   <style:text-properties fo:font-size="{pt(2.0)}" fo:font-weight="bold" fo:color="{ACCENT}"/>
+  </style:style>
+  <style:style style:name="Headline" style:family="paragraph" style:parent-style-name="Standard">
+   <style:paragraph-properties fo:text-align="center" fo:margin-top="0.03in"/>
+   <style:text-properties fo:font-size="{pt(1.2)}"/>
+  </style:style>
+  <style:style style:name="Contact" style:family="paragraph" style:parent-style-name="Standard">
+   <style:paragraph-properties fo:text-align="center" fo:margin-top="0.04in"/>
+   <style:text-properties fo:font-size="{pt(0.9)}"/>
+  </style:style>
+  <style:style style:name="Section" style:family="paragraph" style:parent-style-name="Standard" style:default-outline-level="1">
+   <style:paragraph-properties fo:margin-top="0.16in" fo:margin-bottom="0.06in" fo:padding-bottom="0.02in"
+     fo:border-bottom="0.75pt solid {ACCENT}" fo:keep-with-next="always"/>
+   <style:text-properties fo:font-size="{pt(1.15)}" fo:font-weight="bold" fo:text-transform="uppercase"
+     fo:letter-spacing="0.01in" fo:color="{ACCENT}"/>
+  </style:style>
+  <style:style style:name="Summary" style:family="paragraph" style:parent-style-name="Standard">
+   <style:paragraph-properties fo:text-align="start"/>
+  </style:style>
+  <style:style style:name="Skill" style:family="paragraph" style:parent-style-name="Standard">
+   <style:paragraph-properties fo:margin-bottom="0.02in" fo:margin-left="0.15in" fo:text-indent="-0.15in"/>
+  </style:style>
+  <style:style style:name="EntryHead" style:family="paragraph" style:parent-style-name="Standard">
+   <style:paragraph-properties fo:margin-top="0.06in" fo:keep-with-next="always">
+    <style:tab-stops><style:tab-stop style:position="{TEXT_WIDTH_IN}in" style:type="right"/></style:tab-stops>
+   </style:paragraph-properties>
+  </style:style>
+  <style:style style:name="Line" style:family="paragraph" style:parent-style-name="EntryHead">
+   <style:paragraph-properties fo:margin-top="0.02in" fo:keep-with-next="auto"/>
+  </style:style>
+  <style:style style:name="EntryMeta" style:family="paragraph" style:parent-style-name="Standard">
+   <style:paragraph-properties fo:margin-bottom="0.03in" fo:keep-with-next="always"/>
+   <style:text-properties fo:font-style="italic"/>
+  </style:style>
+  <style:style style:name="EntryMetaLast" style:family="paragraph" style:parent-style-name="EntryMeta">
+   <style:paragraph-properties fo:keep-with-next="auto"/>
+  </style:style>
+  <style:style style:name="Bullet" style:family="paragraph" style:parent-style-name="Standard">
+   <style:paragraph-properties fo:margin-bottom="0.02in"/>
+  </style:style>
+  <style:style style:name="Strong" style:family="text">
+   <style:text-properties fo:font-weight="bold"/>
+  </style:style>
+  <text:list-style style:name="Bullets">
+   <text:list-level-style-bullet text:level="1" text:bullet-char="•">
+    <style:list-level-properties text:list-level-position-and-space-mode="label-alignment">
+     <style:list-level-label-alignment text:label-followed-by="listtab" text:list-tab-stop-position="0.3in"
+       fo:text-indent="-0.15in" fo:margin-left="0.3in"/>
+    </style:list-level-properties>
+   </text:list-level-style-bullet>
+  </text:list-style>"""
+
+
+def fodt(r, family, generic, size):
+    name = r["personal-info"]["name"]
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
+<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+ xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"
+ xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+ xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"
+ xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"
+ xmlns:xlink="http://www.w3.org/1999/xlink"
+ xmlns:dc="http://purl.org/dc/elements/1.1/"
+ xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0"
+ office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.text">
+ <office:meta>
+  <dc:title>{t(name)} – Resume</dc:title>
+  <meta:initial-creator>{t(name)}</meta:initial-creator>
+ </office:meta>
+ <office:font-face-decls>
+  <style:font-face style:name="Body" svg:font-family={quoteattr(f"'{family}'")} style:font-family-generic="{generic}"/>
+ </office:font-face-decls>
+ <office:styles>{styles_xml(size)}
+ </office:styles>
+ <office:automatic-styles>
+  <style:page-layout style:name="pm1">
+   <style:page-layout-properties fo:page-width="8.5in" fo:page-height="11in" style:print-orientation="portrait"
+     fo:margin-top="0.6in" fo:margin-bottom="0.6in" fo:margin-left="0.75in" fo:margin-right="0.75in"/>
+  </style:page-layout>
+ </office:automatic-styles>
+ <office:master-styles>
+  <style:master-page style:name="Standard" style:page-layout-name="pm1"/>
+ </office:master-styles>
+ <office:body>
+  <office:text>
+{body_xml(r)}
+  </office:text>
+ </office:body>
+</office:document>
+"""
+
+
+def soffice(profile, fmt, outdir, inputs):
+    cmd = ["soffice", f"-env:UserInstallation={profile.as_uri()}", "--headless",
+           "--convert-to", fmt, "--outdir", str(outdir), *map(str, inputs)]
+    subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+
+def verify_fonts(pdf, family):
+    listing = subprocess.run(["pdffonts", str(pdf)], check=True, capture_output=True, text=True).stdout
+    want = re.sub(r"\s+", "", family).lower()
+    if want not in re.sub(r"\s+", "", listing).lower():
+        raise SystemExit(f"{pdf.name}: font '{family}' was not embedded (substituted?):\n{listing}")
+    print(f"  verified {family} embedded in {pdf.name}")
+
+
+def main(argv):
+    args = [a for a in argv if not a.startswith("--")]
+    if len(args) != 2:
+        print(__doc__, file=sys.stderr)
+        return 2
+    src, outdir = Path(args[0]), Path(args[1])
+    data, errors = load_resume(src)
+    errors = errors or check(data)
+    if errors:
+        print(f"{src} is invalid:\n  - " + "\n  - ".join(errors), file=sys.stderr)
+        return 1
+    if not shutil.which("soffice"):
+        print("soffice (LibreOffice) not found on PATH", file=sys.stderr)
+        return 1
+
+    outdir.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        sources = []
+        for key, (family, generic, size) in FONTS.items():
+            f = tmp / f"resume_{key}.fodt"
+            f.write_text(fodt(data, family, generic, size), encoding="utf-8")
+            sources.append(f)
+        profile = tmp / "lo-profile"  # isolated profile: works even if LibreOffice is already open
+        soffice(profile, "odt", outdir, sources)
+        soffice(profile, PDF_FILTER, outdir, sources)
+
+    for key, (family, _, _) in FONTS.items():
+        for ext in ("odt", "pdf"):
+            out = outdir / f"resume_{key}.{ext}"
+            if not out.is_file() or out.stat().st_size == 0:
+                raise SystemExit(f"expected output missing: {out}")
+            print(f"built {out}")
+        if "--verify-fonts" in argv:
+            verify_fonts(outdir / f"resume_{key}.pdf", family)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

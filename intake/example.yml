@@ -1,0 +1,83 @@
+# Example resume values. Copy this file to intake/resume-values.yml,
+# replace the dummy values, and open a pull request.
+#
+# Dates are "YYYY-MM" or "YYYY" (quoted). Use "Present" for a current role.
+# Sections marked (optional) can be removed entirely.
+---
+personal-info:
+  name: Jordan Q. Example
+  title: Senior Platform Engineer
+  email: jordan.example@example.com
+  phone: "+1 (555) 010-0199"
+  location: Chicago, IL
+  links:                                   # (optional)
+    - label: github.com/jordan-example
+      url: https://github.com/jordan-example
+    - label: linkedin.com/in/jordan-example
+      url: https://www.linkedin.com/in/jordan-example
+
+professional-statement: >-
+  Platform engineer with 10+ years designing, automating, and operating
+  cloud infrastructure for high-availability services. Focused on
+  infrastructure as code, secure networking, and observability, with a track
+  record of cutting deployment times and on-call load while mentoring teams
+  toward reliable, repeatable delivery.
+
+technical-skills:
+  - category: Cloud & Infrastructure
+    skills: [AWS, Linode, Terraform, Ansible, Packer]
+  - category: Containers & Orchestration
+    skills: [Kubernetes, Docker, Helm, Argo CD]
+  - category: Languages
+    skills: [Python, Bash, Go, HCL]
+  - category: Networking & Security
+    skills: [WireGuard, VPC design, IAM, Vault, nmap]
+  - category: Observability
+    skills: [Prometheus, Grafana, Loki, OpenTelemetry]
+
+employment-history:
+  - company: Example Systems Inc.
+    title: Senior Platform Engineer
+    location: Chicago, IL
+    start-date: "2021-03"
+    end-date: Present
+    highlights:
+      - Led migration of 40+ services to Kubernetes, reducing hosting cost by 30%.
+      - Built Terraform module library adopted by six product teams.
+      - Designed WireGuard-based private networking for multi-region workloads.
+  - company: Placeholder Networks LLC
+    title: DevOps Engineer
+    location: Remote
+    start-date: "2017-06"
+    end-date: "2021-02"
+    highlights:
+      - Automated CI/CD pipelines with GitHub Actions, cutting release time from days to minutes.
+      - Introduced Prometheus/Grafana monitoring and on-call runbooks.
+  - company: Sample Data Corp.
+    title: Systems Administrator
+    location: Evanston, IL
+    start-date: "2014-01"
+    end-date: "2017-05"
+    highlights:
+      - Maintained 200+ Linux servers with Ansible configuration management.
+      - Ran quarterly disaster-recovery exercises with 100% restore success.
+
+education:
+  - institution: University of Example
+    degree: B.S.
+    field: Computer Science
+    location: Urbana, IL
+    graduation-date: "2013-05"
+
+certifications:                            # (optional)
+  - name: Certified Kubernetes Administrator (CKA)
+    issuer: The Linux Foundation
+    date: "2022-08"
+  - name: HashiCorp Certified Terraform Associate
+    issuer: HashiCorp
+    date: "2021-11"
+
+projects:                                  # (optional)
+  - name: resume-formatter
+    url: https://github.com/jordan-example/resume-formatter
+    description: GitHub Action that turns a YAML file into formatted ODT and PDF resumes.

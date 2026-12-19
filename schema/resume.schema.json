@@ -1,0 +1,130 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/pasta-up/resume-formatter/schema/resume.schema.json",
+  "title": "Resume values",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "personal-info",
+    "professional-statement",
+    "technical-skills",
+    "employment-history",
+    "education"
+  ],
+  "$defs": {
+    "text": { "type": "string", "minLength": 1, "pattern": "\\S" },
+    "url": { "type": "string", "pattern": "^(https?://|mailto:)\\S+$" },
+    "date": {
+      "type": "string",
+      "pattern": "^[0-9]{4}(-(0[1-9]|1[0-2]))?$",
+      "description": "YYYY or YYYY-MM, quoted"
+    },
+    "end-date": {
+      "anyOf": [{ "$ref": "#/$defs/date" }, { "const": "Present" }]
+    },
+    "text-list": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/text" }
+    }
+  },
+  "properties": {
+    "personal-info": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "email"],
+      "properties": {
+        "name": { "$ref": "#/$defs/text" },
+        "title": { "$ref": "#/$defs/text" },
+        "email": { "type": "string", "pattern": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$" },
+        "phone": { "$ref": "#/$defs/text" },
+        "location": { "$ref": "#/$defs/text" },
+        "links": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["label", "url"],
+            "properties": {
+              "label": { "$ref": "#/$defs/text" },
+              "url": { "$ref": "#/$defs/url" }
+            }
+          }
+        }
+      }
+    },
+    "professional-statement": { "$ref": "#/$defs/text" },
+    "technical-skills": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["category", "skills"],
+        "properties": {
+          "category": { "$ref": "#/$defs/text" },
+          "skills": { "$ref": "#/$defs/text-list" }
+        }
+      }
+    },
+    "employment-history": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["company", "title", "start-date", "end-date"],
+        "properties": {
+          "company": { "$ref": "#/$defs/text" },
+          "title": { "$ref": "#/$defs/text" },
+          "location": { "$ref": "#/$defs/text" },
+          "start-date": { "$ref": "#/$defs/date" },
+          "end-date": { "$ref": "#/$defs/end-date" },
+          "highlights": { "$ref": "#/$defs/text-list" }
+        }
+      }
+    },
+    "education": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["institution", "degree"],
+        "properties": {
+          "institution": { "$ref": "#/$defs/text" },
+          "degree": { "$ref": "#/$defs/text" },
+          "field": { "$ref": "#/$defs/text" },
+          "location": { "$ref": "#/$defs/text" },
+          "graduation-date": { "$ref": "#/$defs/date" }
+        }
+      }
+    },
+    "certifications": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties": {
+          "name": { "$ref": "#/$defs/text" },
+          "issuer": { "$ref": "#/$defs/text" },
+          "date": { "$ref": "#/$defs/date" }
+        }
+      }
+    },
+    "projects": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "description"],
+        "properties": {
+          "name": { "$ref": "#/$defs/text" },
+          "url": { "$ref": "#/$defs/url" },
+          "description": { "$ref": "#/$defs/text" }
+        }
+      }
+    }
+  }
+}

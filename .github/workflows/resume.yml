@@ -1,0 +1,142 @@
+name: Resume
+
+# PR:            validate -> build -> upload preview files to the workflow run
+# merge to main: validate -> build -> publish GitHub release with all files
+on:
+  pull_request:
+    paths:
+      - intake/**
+      - schema/**
+      - scripts/**
+      - requirements.txt
+      - .yamllint.yml
+      - .github/workflows/resume.yml
+  push:
+    branches: [main]
+    paths:
+      - intake/**
+      - schema/**
+      - scripts/**
+      - requirements.txt
+      - .yamllint.yml
+      - .github/workflows/resume.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: resume-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # yamllint disable-line rule:line-length
+  SOURCE_CODE_PRO_URL: https://github.com/adobe-fonts/source-code-pro/releases/download/2.042R-u/1.062R-i/1.026R-vf/TTF-source-code-pro-2.042R-u_1.062R-i.zip
+  SOURCE_CODE_PRO_SHA256: 0c85bac90d15c040b82939aa92bc8404420fccc02e37bbcb9c93a7f21abb52c6
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    outputs:
+      input: ${{ steps.pick.outputs.input }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Choose input file
+        id: pick
+        run: |
+          if [ -f intake/resume-values.yml ]; then
+            echo "input=intake/resume-values.yml" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::intake/resume-values.yml not found; building from intake/example.yml"
+            echo "input=intake/example.yml" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Lint YAML syntax/format
+        run: yamllint -c .yamllint.yml -f github intake/
+
+      - name: Validate resume structure against schema
+        run: python scripts/validate.py intake/*.yml
+
+  build:
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Install LibreOffice and fonts
+        run: |
+          echo "ttf-mscorefonts-installer msttcorefonts/accept-mscorefonts-eula select true" \
+            | sudo debconf-set-selections
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends \
+            libreoffice-writer-nogui poppler-utils fonts-liberation ttf-mscorefonts-installer unzip
+
+          curl -sSLo /tmp/scp.zip "$SOURCE_CODE_PRO_URL"
+          echo "$SOURCE_CODE_PRO_SHA256  /tmp/scp.zip" | sha256sum -c -
+          sudo mkdir -p /usr/local/share/fonts/source-code-pro
+          sudo unzip -qoj /tmp/scp.zip 'TTF/*.ttf' -d /usr/local/share/fonts/source-code-pro
+          sudo fc-cache -f
+
+          for f in "Times New Roman" "Source Code Pro" "Liberation Sans"; do
+            fc-list | grep -q "$f" || { echo "::error::font '$f' not installed"; exit 1; }
+          done
+
+      - name: Build resumes
+        run: python scripts/build.py "${{ needs.validate.outputs.input }}" dist --verify-fonts
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: resume-files
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: resume-files
+          path: dist
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="resume-$(date -u +%Y-%m-%d)-run${{ github.run_number }}"
+          {
+            echo "Generated from commit ${GITHUB_SHA::7}."
+            echo
+            echo "| File | Format |"
+            echo "|---|---|"
+            for f in dist/*; do
+              case "$f" in
+                *.pdf) kind="PDF/A (archival, fonts embedded)" ;;
+                *.odt) kind="OpenDocument (editable in LibreOffice/OpenOffice/Word)" ;;
+              esac
+              echo "| \`$(basename "$f")\` | $kind |"
+            done
+          } > notes.md
+          gh release create "$tag" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Resume $(date -u +%Y-%m-%d) (#${{ github.run_number }})" \
+            --notes-file notes.md
