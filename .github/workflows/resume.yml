@@ -100,10 +100,10 @@ jobs:
 
       - name: Install LibreOffice and fonts
         run: |
-          echo "ttf-mscorefonts-installer msttcorefonts/accept-mscorefonts-eula select true" \
+          echo "ttf-mscorefonts-installer msttcorefonts/accepted-mscorefonts-eula select true" \
             | sudo debconf-set-selections
           sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends \
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
             libreoffice-writer-nogui poppler-utils fonts-liberation ttf-mscorefonts-installer unzip
 
           curl -sSLo /tmp/scp.zip "$SOURCE_CODE_PRO_URL"
