@@ -40,9 +40,19 @@ jobs:
     outputs:
       input: ${{ steps.pick.outputs.input }}
     steps:
-      - uses: actions/checkout@v4
+      # actions/checkout cannot fetch from SHA-256 repositories, so fetch the ref directly.
+      - name: Checkout
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          git -c http.extraheader="AUTHORIZATION: basic $auth" fetch -q --depth 1 origin "$GITHUB_REF"
+          git checkout -q FETCH_HEAD
+          git log -1 --oneline
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -69,9 +79,19 @@ jobs:
     needs: validate
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      # actions/checkout cannot fetch from SHA-256 repositories, so fetch the ref directly.
+      - name: Checkout
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          git -c http.extraheader="AUTHORIZATION: basic $auth" fetch -q --depth 1 origin "$GITHUB_REF"
+          git checkout -q FETCH_HEAD
+          git log -1 --oneline
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -99,7 +119,7 @@ jobs:
       - name: Build resumes
         run: python scripts/build.py "${{ needs.validate.outputs.input }}" dist --verify-fonts
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: resume-files
           path: dist/
@@ -112,7 +132,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: resume-files
           path: dist
@@ -123,7 +143,7 @@ jobs:
         run: |
           tag="resume-$(date -u +%Y-%m-%d)-run${{ github.run_number }}"
           {
-            echo "Generated from commit ${GITHUB_SHA::7}."
+            echo "Generated from commit ${GITHUB_SHA::12}."
             echo
             echo "| File | Format |"
             echo "|---|---|"
@@ -137,6 +157,6 @@ jobs:
           } > notes.md
           gh release create "$tag" dist/* \
             --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" \
+            --target "$GITHUB_REF_NAME" \
             --title "Resume $(date -u +%Y-%m-%d) (#${{ github.run_number }})" \
             --notes-file notes.md
