@@ -51,17 +51,24 @@ personal-info:
 
 ### Package registry (PDFs)
 
-The same run pushes the release's PDFs (only the PDFs) to GitHub Packages as one OCI artifact, `ghcr.io/pasta-up/resume-formatter`, tagged with the version and `latest`. Other repos or services can pull by tag:
+The same run pushes each public variant's PDFs (only the PDFs) to GitHub Packages, one package per variant folder, tagged with the version and `latest`:
+
+```
+ghcr.io/pasta-up/formatted-resumes/<variant>:v2026.2
+ghcr.io/pasta-up/formatted-resumes/<variant>:latest
+```
+
+All of them are linked to this repo and listed in its **Packages** sidebar. Other repos or services can pull by tag:
 
 ```sh
-oras pull ghcr.io/pasta-up/resume-formatter:latest            # every PDF into the current dir
-oras pull ghcr.io/pasta-up/resume-formatter:v2026.2 -o out/   # a pinned version
+oras pull ghcr.io/pasta-up/formatted-resumes/example:latest            # into the current dir
+oras pull ghcr.io/pasta-up/formatted-resumes/example:v2026.2 -o out/   # a pinned version
 ```
 
 Without ORAS, plain HTTP works too (public package, anonymous token):
 
 ```sh
-img=pasta-up/resume-formatter tag=latest file=example_times_new_roman.pdf
+img=pasta-up/formatted-resumes/example tag=latest file=example_times_new_roman.pdf
 token=$(curl -s "https://ghcr.io/token?scope=repository:$img:pull" | jq -r .token)
 digest=$(curl -s -H "Authorization: Bearer $token" \
   -H "Accept: application/vnd.oci.image.manifest.v1+json" \
@@ -70,7 +77,7 @@ digest=$(curl -s -H "Authorization: Bearer $token" \
 curl -sL -H "Authorization: Bearer $token" "https://ghcr.io/v2/$img/blobs/$digest" -o "$file"
 ```
 
-In a GitHub workflow, use `oras-project/setup-oras` then `oras pull`. PDF names are `<variant>_<font>.pdf`.
+In a GitHub workflow, use `oras-project/setup-oras` then `oras pull`. PDF names are `<variant>_<font>.pdf`. Package names are the variant folder name in lowercase.
 
 ### Fonts
 
