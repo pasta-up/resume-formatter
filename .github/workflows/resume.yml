@@ -176,7 +176,7 @@ jobs:
               case "$f" in
                 *.pdf) kind="PDF/A (archival, fonts embedded)" ;;
                 *.odt) kind="OpenDocument (editable in LibreOffice/OpenOffice/Word)" ;;
-                *.yml) kind="Merged resume values for the variant" ;;
+                *.yml) kind="Merged values for the variant" ;;
               esac
               echo "| \`$(basename "$f")\` | $kind |"
             done
@@ -184,7 +184,7 @@ jobs:
           gh release create "$tag" dist/* \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
-            --title "Resume $tag" \
+            --title "$tag" \
             --notes-file notes.md
 
       - uses: oras-project/setup-oras@v2
@@ -203,10 +203,10 @@ jobs:
           pdfs=(*.pdf)
           [ ${#pdfs[@]} -gt 0 ] || { echo "::error::no PDFs to publish"; exit 1; }
           oras push "$image:$TAG,latest" \
-            --artifact-type application/vnd.resume-formatter.pdf.v1 \
+            --artifact-type application/vnd.pdf-bundle.v1 \
             --annotation "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --annotation "org.opencontainers.image.version=$TAG" \
             --annotation "org.opencontainers.image.revision=$GITHUB_SHA" \
-            --annotation "org.opencontainers.image.description=Resume PDFs ($FONT)" \
+            --annotation "org.opencontainers.image.description=PDFs ($FONT)" \
             "${pdfs[@]/%/:application/pdf}"
           echo "::notice::Published ${pdfs[*]} to $image:$TAG and $image:latest"
