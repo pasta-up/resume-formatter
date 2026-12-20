@@ -8,8 +8,12 @@
 personal-info:
   name: Jordan Q. Example
   title: Senior Platform Engineer
-  email: jordan.example@example.com
-  phone: "+1 (555) 010-0199"
+  # public (default): release published; email/phone read from GitHub environment *variables*.
+  # private: no release; email/phone read from GitHub environment *secrets*.
+  audience: public                         # (optional)
+  # <environment>:<variable or secret name>, or omit to leave the line out.
+  email: example:public_email
+  phone: example:public_phone              # (optional)
   location: Chicago, IL
   links:                                   # (optional)
     - label: github.com/jordan-example

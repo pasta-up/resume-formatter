@@ -1,8 +1,10 @@
 name: Resume
 
-# PR:            validate -> build -> upload preview files to the workflow run
-# merge to main: validate -> build -> publish GitHub release <year>.<n>
+# PR:            validate -> build each variant -> upload preview files (public variants only)
+# merge to main: validate -> build each variant -> publish GitHub release <year>.<n> (public variants only)
 # PR/push builds only the default font; other fonts need a manual run (Run workflow).
+# Each variant builds in the GitHub environment its email/phone references name (see README).
+# Private variants are built but never uploaded: artifacts on a public repo are downloadable. Distribution TBD.
 on:
   pull_request:
     paths:
@@ -52,6 +54,8 @@ env:
 jobs:
   validate:
     runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
     steps:
       - uses: actions/checkout@v7
 
@@ -71,9 +75,20 @@ jobs:
       - name: Merge each variant and validate against schema
         run: python scripts/validate.py
 
+      - name: Plan one build per variant
+        id: matrix
+        run: echo "matrix=$(python scripts/validate.py --matrix)" >> "$GITHUB_OUTPUT"
+
   build:
     needs: validate
+    name: build (${{ matrix.variant }}, ${{ matrix.audience }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.validate.outputs.matrix) }}
+    # Binds the job to the environment so its variables/secrets are in vars/secrets.
+    environment: ${{ matrix.environment }}
     steps:
       - uses: actions/checkout@v7
 
@@ -102,25 +117,37 @@ jobs:
             fc-list | grep -q "$f" || { echo "::error::font '$f' not installed"; exit 1; }
           done
 
-      - name: Build resumes
-        run: python scripts/build.py dist --font "$FONT" --verify-fonts
+      - name: Build resume
+        env:
+          RESUME_ENVIRONMENT: ${{ matrix.environment }}
+          # Public variants only see variables, private ones only secrets.
+          RESUME_VARS: ${{ matrix.audience == 'public' && toJSON(vars) || '{}' }}
+          RESUME_SECRETS: ${{ matrix.audience == 'private' && toJSON(secrets) || '{}' }}
+        run: python scripts/build.py dist "${{ matrix.variant }}" --font "$FONT" --verify-fonts
 
-      - uses: actions/upload-artifact@v7
+      - if: matrix.audience == 'public'
+        uses: actions/upload-artifact@v7
         with:
-          name: resume-files
+          name: resume-${{ matrix.variant }}
           path: dist/
           if-no-files-found: error
 
+      - if: matrix.audience == 'private'
+        run: echo "::notice::${{ matrix.variant }} is private; built but not uploaded (distribution TBD)"
+
   release:
-    needs: build
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: [validate, build]
+    if: >-
+      github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+      && contains(needs.validate.outputs.matrix, '"audience": "public"')
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: resume-files
+          pattern: resume-*
+          merge-multiple: true
           path: dist
 
       - name: Publish release

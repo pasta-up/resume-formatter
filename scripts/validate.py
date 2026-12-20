@@ -3,6 +3,7 @@
 
 Usage: validate.py [VARIANT_DIR ...]   validate the given variants (default: all)
        validate.py --list              print every variant directory, one per line
+       validate.py --matrix            print the CI build matrix as JSON (one entry per variant)
 
 A variant is a top-level directory holding .yml files. Its files are merged
 (in filename order) into one resume before validation; see merge().
@@ -18,6 +19,7 @@ from jsonschema import Draft202012Validator
 ROOT = Path(__file__).resolve().parent.parent
 SCHEMA_PATH = ROOT / "schema" / "resume.schema.json"
 NOT_VARIANTS = {"schema", "scripts", "dist"}
+CONTACT_FIELDS = ("email", "phone")  # values are "omit" or "<environment>:<variable/secret name>"
 
 
 def yaml_files(directory):
@@ -78,6 +80,22 @@ def load_variant(directory):
     return (None if errors else merged), errors
 
 
+def audience(data):
+    return data["personal-info"].get("audience", "public")
+
+
+def contact_refs(data):
+    """Return {field: (environment, name)} for contact fields that aren't omitted."""
+    pi = data["personal-info"]
+    return {f: tuple(pi[f].split(":", 1)) for f in CONTACT_FIELDS if pi.get(f, "omit") != "omit"}
+
+
+def environment(data):
+    """The single GitHub environment a variant's references use, or "" if none."""
+    envs = {env for env, _ in contact_refs(data).values()}
+    return envs.pop() if len(envs) == 1 else ""
+
+
 def check(data):
     """Return a list of human-readable problems with parsed resume data."""
     schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
@@ -89,7 +107,10 @@ def check(data):
     if errors:
         return errors
 
-    # Checks JSON Schema can't express: date ordering.
+    # Checks JSON Schema can't express: one environment per variant, date ordering.
+    envs = sorted({env for env, _ in contact_refs(data).values()})
+    if len(envs) > 1:
+        errors.append(f"personal-info: email/phone must use one environment, got {', '.join(envs)}")
     for i, job in enumerate(data["employment-history"]):
         end = job["end-date"]
         if end != "Present" and end < job["start-date"]:
@@ -103,6 +124,15 @@ def main(argv):
     if argv == ["--list"]:
         for d in variant_dirs():
             print(d.relative_to(ROOT).as_posix())
+        return 0
+    if argv == ["--matrix"]:
+        include = []
+        for d in variant_dirs():
+            data, errors = load_variant(d)
+            if errors or check(data):
+                raise SystemExit(f"{d.name} is invalid; run validate.py for details")
+            include.append({"variant": d.name, "environment": environment(data), "audience": audience(data)})
+        print(json.dumps(include))
         return 0
     dirs = [Path(a) for a in argv] or variant_dirs()
     if not dirs:

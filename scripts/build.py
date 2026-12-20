@@ -9,10 +9,17 @@ DEFAULT_FONT; pass a FONTS key, or "all". For each variant and font this writes:
   OUTDIR/<variant>_<font>.odt     editable OpenDocument (LibreOffice / OpenOffice / Word)
   OUTDIR/<variant>_<font>.pdf     PDF/A-2b with embedded fonts
 
+email/phone references are resolved from JSON in environment variables (CI sets
+these from the job's GitHub environment): RESUME_ENVIRONMENT names the environment,
+RESUME_VARS holds its variables (public audience), RESUME_SECRETS its secrets
+(private audience). "omit", as the YAML value or the resolved value, drops the line.
+
 Requires LibreOffice (`soffice`) on PATH. With --verify-fonts, `pdffonts`
 (poppler-utils) is used to confirm the requested font was embedded rather
 than silently substituted.
 """
+import json
+import os
 import re
 import shutil
 import subprocess
@@ -23,7 +30,7 @@ from xml.sax.saxutils import escape, quoteattr
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import yaml  # noqa: E402
-from validate import check, load_variant, variant_dirs  # noqa: E402
+from validate import CONTACT_FIELDS, audience, check, load_variant, variant_dirs  # noqa: E402
 
 # key -> (font family, generic family, body size pt). Keep the workflow's font dropdown in sync.
 DEFAULT_FONT = "times_new_roman"
@@ -33,6 +40,7 @@ FONTS = {
     "liberation_sans": ("Liberation Sans", "swiss", 10.5),
 }
 
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 ACCENT = "#1f3a5f"
 TEXT_WIDTH_IN = 7.0  # 8.5in letter minus 0.75in margins
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
@@ -77,7 +85,7 @@ def body_xml(r):
     out.append(para("Name", t(pi["name"])))
     if pi.get("title"):
         out.append(para("Headline", t(pi["title"])))
-    contact = [link(f"mailto:{pi['email']}", pi["email"])]
+    contact = [link(f"mailto:{pi['email']}", pi["email"])] if pi.get("email") else []
     contact += [t(pi[k]) for k in ("phone", "location") if pi.get(k)]
     contact += [link(l["url"], l["label"]) for l in pi.get("links", [])]
     out.append(para("Contact", "  |  ".join(contact)))
@@ -126,6 +134,39 @@ def body_xml(r):
             out.append(para("EntryHead", name))
             out.append(para("EntryMetaLast", t(p["description"])))
     return "\n".join(out)
+
+
+def resolve_contacts(data):
+    """Return a copy of data with email/phone references replaced by their values
+    (or removed when "omit"), and a list of errors. Never echoes resolved values."""
+    aud = audience(data)
+    kind, src = ("variable", "RESUME_VARS") if aud == "public" else ("secret", "RESUME_SECRETS")
+    store = {k.upper(): v for k, v in json.loads(os.environ.get(src) or "{}").items()}
+    job_env = os.environ.get("RESUME_ENVIRONMENT", "")
+    pi = dict(data["personal-info"])
+    errors = []
+    for field in CONTACT_FIELDS:
+        ref = pi.pop(field, "omit")
+        if ref == "omit":
+            continue
+        env, name = ref.split(":", 1)
+        if env != job_env:
+            errors.append(f"personal-info/{field}: references environment '{env}', "
+                          f"but RESUME_ENVIRONMENT is '{job_env}'")
+            continue
+        value = store.get(name.upper())
+        if value is None:
+            errors.append(f"personal-info/{field}: {aud} audience needs {kind} '{name}' "
+                          f"in environment '{env}' ({src}), not found")
+            continue
+        value = str(value).strip()
+        if value == "omit":
+            continue
+        if field == "email" and not EMAIL_RE.match(value):
+            errors.append(f"personal-info/email: {kind} '{name}' is not an email address")
+            continue
+        pi[field] = value
+    return {**data, "personal-info": pi}, errors
 
 
 def styles_xml(size):
@@ -279,7 +320,11 @@ def main(argv):
         if errors:
             print(f"{d.name} is invalid:\n  - " + "\n  - ".join(errors), file=sys.stderr)
             return 1
-        variants[d.name] = data
+        resolved, errors = resolve_contacts(data)
+        if errors:
+            print(f"{d.name}: cannot resolve contact info:\n  - " + "\n  - ".join(errors), file=sys.stderr)
+            return 1
+        variants[d.name] = (data, resolved)
     if not shutil.which("soffice"):
         print("soffice (LibreOffice) not found on PATH", file=sys.stderr)
         return 1
@@ -288,13 +333,14 @@ def main(argv):
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         sources = []
-        for name, data in variants.items():
+        for name, (data, resolved) in variants.items():
+            # The merged YAML keeps the references, never the resolved values.
             (outdir / f"{name}.yml").write_text(
                 yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=1000), encoding="utf-8")
             for key in keys:
                 family, generic, size = FONTS[key]
                 f = tmp / f"{name}_{key}.fodt"
-                f.write_text(fodt(data, family, generic, size), encoding="utf-8")
+                f.write_text(fodt(resolved, family, generic, size), encoding="utf-8")
                 sources.append(f)
         profile = tmp / "lo-profile"  # isolated profile: works even if LibreOffice is already open
         soffice(profile, "odt", outdir, sources)
