@@ -1,5 +1,6 @@
-# Example resume values. Copy this file to intake/resume-values.yml,
-# replace the dummy values, and open a pull request.
+# Example resume variant. Copy this folder to a new top-level folder (e.g. general/),
+# replace the dummy values, and open a pull request. A variant may split its
+# sections across several .yml files; they are merged into one before building.
 #
 # Dates are "YYYY-MM" or "YYYY" (quoted). Use "Present" for a current role.
 # Sections marked (optional) can be removed entirely.
@@ -7,8 +8,12 @@
 personal-info:
   name: Jordan Q. Example
   title: Senior Platform Engineer
-  email: jordan.example@example.com
-  phone: "+1 (555) 010-0199"
+  # public (default): release published; email/phone read from GitHub environment *variables*.
+  # private: no release; email/phone read from GitHub environment *secrets*.
+  audience: public                         # (optional)
+  # <environment>:<variable or secret name>, or omit to leave the line out.
+  email: example:public_email
+  phone: example:public_phone              # (optional)
   location: Chicago, IL
   links:                                   # (optional)
     - label: github.com/jordan-example
