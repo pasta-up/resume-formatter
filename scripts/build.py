@@ -155,7 +155,7 @@ def resolve_contacts(data):
                           f"but RESUME_ENVIRONMENT is '{job_env}'")
             continue
         value = store.get(name.upper())
-        if value is None:
+        if not value:  # GitHub can't store empty values; empty means the name wasn't found
             errors.append(f"personal-info/{field}: {aud} audience needs {kind} '{name}' "
                           f"in environment '{env}' ({src}), not found")
             continue

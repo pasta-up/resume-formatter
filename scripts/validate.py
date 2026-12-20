@@ -131,7 +131,9 @@ def main(argv):
             data, errors = load_variant(d)
             if errors or check(data):
                 raise SystemExit(f"{d.name} is invalid; run validate.py for details")
-            include.append({"variant": d.name, "environment": environment(data), "audience": audience(data)})
+            refs = contact_refs(data)
+            include.append({"variant": d.name, "environment": environment(data), "audience": audience(data),
+                            **{f"{f}_name": refs[f][1].upper() if f in refs else "" for f in CONTACT_FIELDS}})
         print(json.dumps(include))
         return 0
     dirs = [Path(a) for a in argv] or variant_dirs()

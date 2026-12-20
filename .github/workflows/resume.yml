@@ -120,9 +120,13 @@ jobs:
       - name: Build resume
         env:
           RESUME_ENVIRONMENT: ${{ matrix.environment }}
-          # Public variants only see variables, private ones only secrets.
+          # Public variants only see variables, private ones only secrets. Secrets are read by
+          # name: toJSON(secrets) makes GitHub hold every run for approval.
           RESUME_VARS: ${{ matrix.audience == 'public' && toJSON(vars) || '{}' }}
-          RESUME_SECRETS: ${{ matrix.audience == 'private' && toJSON(secrets) || '{}' }}
+          RESUME_SECRETS: >-
+            ${{ matrix.audience == 'private' && format('{{"{0}":{1},"{2}":{3}}}',
+            matrix.email_name, toJSON(secrets[matrix.email_name]),
+            matrix.phone_name, toJSON(secrets[matrix.phone_name])) || '{}' }}
         run: python scripts/build.py dist "${{ matrix.variant }}" --font "$FONT" --verify-fonts
 
       - if: matrix.audience == 'public'
