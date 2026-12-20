@@ -1,11 +1,13 @@
 name: Resume
 
 # PR:            validate -> build -> upload preview files to the workflow run
-# merge to main: validate -> build -> publish GitHub release with all files
+# merge to main: validate -> build -> publish GitHub release <year>.<n>
+# PR/push builds only the default font; other fonts need a manual run (Run workflow).
 on:
   pull_request:
     paths:
-      - intake/**
+      - "*/*.yml"
+      - "*/*.yaml"
       - schema/**
       - scripts/**
       - requirements.txt
@@ -14,13 +16,24 @@ on:
   push:
     branches: [main]
     paths:
-      - intake/**
+      - "*/*.yml"
+      - "*/*.yaml"
       - schema/**
       - scripts/**
       - requirements.txt
       - .yamllint.yml
       - .github/workflows/resume.yml
   workflow_dispatch:
+    inputs:
+      font:
+        description: Font to build (keys of FONTS in scripts/build.py)
+        type: choice
+        default: times_new_roman
+        options:
+          - times_new_roman
+          - source_code_pro
+          - liberation_sans
+          - all
 
 permissions:
   contents: read
@@ -33,12 +46,12 @@ env:
   # yamllint disable-line rule:line-length
   SOURCE_CODE_PRO_URL: https://github.com/adobe-fonts/source-code-pro/releases/download/2.042R-u/1.062R-i/1.026R-vf/TTF-source-code-pro-2.042R-u_1.062R-i.zip
   SOURCE_CODE_PRO_SHA256: 0c85bac90d15c040b82939aa92bc8404420fccc02e37bbcb9c93a7f21abb52c6
+  # inputs is empty outside workflow_dispatch, so automatic runs get the default font.
+  FONT: ${{ inputs.font || 'times_new_roman' }}
 
 jobs:
   validate:
     runs-on: ubuntu-latest
-    outputs:
-      input: ${{ steps.pick.outputs.input }}
     steps:
       - uses: actions/checkout@v7
 
@@ -49,21 +62,14 @@ jobs:
 
       - run: pip install -r requirements.txt
 
-      - name: Choose input file
-        id: pick
-        run: |
-          if [ -f intake/resume-values.yml ]; then
-            echo "input=intake/resume-values.yml" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning::intake/resume-values.yml not found; building from intake/example.yml"
-            echo "input=intake/example.yml" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Lint YAML syntax/format
-        run: yamllint -c .yamllint.yml -f github intake/
+        run: |
+          mapfile -t variants < <(python scripts/validate.py --list)
+          [ ${#variants[@]} -gt 0 ] || { echo "::error::no variant folders found"; exit 1; }
+          yamllint -c .yamllint.yml -f github "${variants[@]}"
 
-      - name: Validate resume structure against schema
-        run: python scripts/validate.py intake/*.yml
+      - name: Merge each variant and validate against schema
+        run: python scripts/validate.py
 
   build:
     needs: validate
@@ -97,7 +103,7 @@ jobs:
           done
 
       - name: Build resumes
-        run: python scripts/build.py "${{ needs.validate.outputs.input }}" dist --verify-fonts
+        run: python scripts/build.py dist --font "$FONT" --verify-fonts
 
       - uses: actions/upload-artifact@v7
         with:
@@ -121,9 +127,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag="resume-$(date -u +%Y-%m-%d)-run${{ github.run_number }}"
+          # Version <year>.<n>: n is one more than the highest existing tag for this year.
+          year=$(date -u +%Y)
+          last=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName -q '.[].tagName' \
+            | sed -n "s/^${year}\.\([0-9]\+\)$/\1/p" | sort -n | tail -1)
+          tag="${year}.$(( ${last:-0} + 1 ))"
           {
-            echo "Generated from commit ${GITHUB_SHA::7}."
+            echo "Generated from commit ${GITHUB_SHA::7} with font \`$FONT\`."
             echo
             echo "| File | Format |"
             echo "|---|---|"
@@ -131,6 +141,7 @@ jobs:
               case "$f" in
                 *.pdf) kind="PDF/A (archival, fonts embedded)" ;;
                 *.odt) kind="OpenDocument (editable in LibreOffice/OpenOffice/Word)" ;;
+                *.yml) kind="Merged resume values for the variant" ;;
               esac
               echo "| \`$(basename "$f")\` | $kind |"
             done
@@ -138,5 +149,5 @@ jobs:
           gh release create "$tag" dist/* \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
-            --title "Resume $(date -u +%Y-%m-%d) (#${{ github.run_number }})" \
+            --title "Resume $tag" \
             --notes-file notes.md

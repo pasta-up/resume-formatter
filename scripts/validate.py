@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
-"""Validate resume YAML files against schema/resume.schema.json.
+"""Merge and validate resume variants against schema/resume.schema.json.
 
-Usage: validate.py FILE [FILE ...]
-Exits non-zero if any file fails. Syntax/style is checked separately by yamllint.
+Usage: validate.py [VARIANT_DIR ...]   validate the given variants (default: all)
+       validate.py --list              print every variant directory, one per line
+
+A variant is a top-level directory holding .yml files. Its files are merged
+(in filename order) into one resume before validation; see merge().
+Exits non-zero if any variant fails. Syntax/style is checked separately by yamllint.
 """
 import json
 import sys
@@ -13,10 +17,23 @@ from jsonschema import Draft202012Validator
 
 ROOT = Path(__file__).resolve().parent.parent
 SCHEMA_PATH = ROOT / "schema" / "resume.schema.json"
+NOT_VARIANTS = {"schema", "scripts", "dist"}
 
 
-def load_resume(path):
-    """Parse a resume YAML file, returning (data, [errors])."""
+def yaml_files(directory):
+    d = Path(directory)
+    return sorted([*d.glob("*.yml"), *d.glob("*.yaml")])
+
+
+def variant_dirs():
+    """Top-level directories containing YAML, excluding tooling and dot-dirs."""
+    return [d for d in sorted(ROOT.iterdir())
+            if d.is_dir() and not d.name.startswith(".") and d.name not in NOT_VARIANTS
+            and yaml_files(d)]
+
+
+def load_yaml(path):
+    """Parse one YAML file, returning (data, [errors])."""
     text = Path(path).read_text(encoding="utf-8")
     if not text.strip():
         return None, ["file is empty"]
@@ -27,6 +44,38 @@ def load_resume(path):
     if not isinstance(data, dict):
         return None, ["top level must be a mapping of sections"]
     return data, []
+
+
+def merge(base, extra, where, errors):
+    """Merge extra into base: mappings merge by key, lists concatenate,
+    and a scalar defined twice is an error."""
+    for key, value in extra.items():
+        path = f"{where}/{key}" if where else key
+        if key not in base:
+            base[key] = value
+        elif isinstance(base[key], dict) and isinstance(value, dict):
+            merge(base[key], value, path, errors)
+        elif isinstance(base[key], list) and isinstance(value, list):
+            base[key] = base[key] + value
+        else:
+            errors.append(f"{path}: defined in more than one file")
+
+
+def load_variant(directory):
+    """Merge every YAML file in a variant directory, returning (data, [errors])."""
+    files = yaml_files(directory)
+    if not files:
+        return None, ["no .yml files found"]
+    merged, errors = {}, []
+    for f in files:
+        data, errs = load_yaml(f)
+        if errs:
+            errors += [f"{f.name}: {e}" for e in errs]
+            continue
+        merge_errs = []
+        merge(merged, data, "", merge_errs)
+        errors += [f"{f.name}: {e}" for e in merge_errs]
+    return (None if errors else merged), errors
 
 
 def check(data):
@@ -51,23 +100,26 @@ def check(data):
 
 
 def main(argv):
-    if not argv:
-        print(__doc__, file=sys.stderr)
-        return 2
+    if argv == ["--list"]:
+        for d in variant_dirs():
+            print(d.relative_to(ROOT).as_posix())
+        return 0
+    dirs = [Path(a) for a in argv] or variant_dirs()
+    if not dirs:
+        print("no variant directories found", file=sys.stderr)
+        return 1
     failed = False
-    for path in argv:
-        data, errors = load_resume(path)
-        if not errors:
-            errors = check(data)
+    for d in dirs:
+        data, errors = load_variant(d)
+        errors = errors or check(data)
         if errors:
             failed = True
-            print(f"FAIL {path}")
+            print(f"FAIL {d.name}")
             for e in errors:
                 print(f"  - {e}")
-                # GitHub Actions annotation
-                print(f"::error file={path}::{e}")
+                print(f"::error file={d.name}::{e}")  # GitHub Actions annotation
         else:
-            print(f"OK   {path}")
+            print(f"OK   {d.name}")
     return 1 if failed else 0
 
 

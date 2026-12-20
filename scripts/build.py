@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Render a resume YAML file to ODT and PDF/A in several fonts.
+"""Render resume variants to ODT and PDF/A.
 
-Usage: build.py INPUT.yml OUTDIR [--verify-fonts]
+Usage: build.py OUTDIR [VARIANT_DIR ...] [--font KEY|all] [--verify-fonts]
 
-For each font in FONTS this writes:
-  OUTDIR/resume_<key>.odt   editable OpenDocument (LibreOffice / OpenOffice / Word)
-  OUTDIR/resume_<key>.pdf   PDF/A-2b with embedded fonts
+VARIANT_DIR defaults to every variant (see validate.py). --font defaults to
+DEFAULT_FONT; pass a FONTS key, or "all". For each variant and font this writes:
+  OUTDIR/<variant>.yml            the variant's files merged into one resume
+  OUTDIR/<variant>_<font>.odt     editable OpenDocument (LibreOffice / OpenOffice / Word)
+  OUTDIR/<variant>_<font>.pdf     PDF/A-2b with embedded fonts
 
 Requires LibreOffice (`soffice`) on PATH. With --verify-fonts, `pdffonts`
 (poppler-utils) is used to confirm the requested font was embedded rather
@@ -20,9 +22,11 @@ from pathlib import Path
 from xml.sax.saxutils import escape, quoteattr
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from validate import check, load_resume  # noqa: E402
+import yaml  # noqa: E402
+from validate import check, load_variant, variant_dirs  # noqa: E402
 
-# key -> (font family, generic family, body size pt). Add entries to publish more variants.
+# key -> (font family, generic family, body size pt). Keep the workflow's font dropdown in sync.
+DEFAULT_FONT = "times_new_roman"
 FONTS = {
     "times_new_roman": ("Times New Roman", "roman", 11.0),
     "source_code_pro": ("Source Code Pro", "modern", 9.5),
@@ -242,17 +246,40 @@ def verify_fonts(pdf, family):
     print(f"  verified {family} embedded in {pdf.name}")
 
 
+def parse_args(argv):
+    """Return (outdir, variant dirs, font keys, verify) or raise SystemExit with usage."""
+    font, verify, pos = DEFAULT_FONT, False, []
+    it = iter(argv)
+    for a in it:
+        if a == "--font":
+            font = next(it, None)
+        elif a == "--verify-fonts":
+            verify = True
+        elif a.startswith("--"):
+            raise SystemExit(f"unknown option {a}\n{__doc__}")
+        else:
+            pos.append(a)
+    if not pos:
+        raise SystemExit(__doc__)
+    if font != "all" and font not in FONTS:
+        raise SystemExit(f"unknown font {font!r}; choose one of: all, {', '.join(FONTS)}")
+    keys = list(FONTS) if font == "all" else [font]
+    return Path(pos[0]), [Path(d) for d in pos[1:]] or variant_dirs(), keys, verify
+
+
 def main(argv):
-    args = [a for a in argv if not a.startswith("--")]
-    if len(args) != 2:
-        print(__doc__, file=sys.stderr)
-        return 2
-    src, outdir = Path(args[0]), Path(args[1])
-    data, errors = load_resume(src)
-    errors = errors or check(data)
-    if errors:
-        print(f"{src} is invalid:\n  - " + "\n  - ".join(errors), file=sys.stderr)
+    outdir, dirs, keys, verify = parse_args(argv)
+    if not dirs:
+        print("no variant directories found", file=sys.stderr)
         return 1
+    variants = {}
+    for d in dirs:
+        data, errors = load_variant(d)
+        errors = errors or check(data)
+        if errors:
+            print(f"{d.name} is invalid:\n  - " + "\n  - ".join(errors), file=sys.stderr)
+            return 1
+        variants[d.name] = data
     if not shutil.which("soffice"):
         print("soffice (LibreOffice) not found on PATH", file=sys.stderr)
         return 1
@@ -261,22 +288,27 @@ def main(argv):
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         sources = []
-        for key, (family, generic, size) in FONTS.items():
-            f = tmp / f"resume_{key}.fodt"
-            f.write_text(fodt(data, family, generic, size), encoding="utf-8")
-            sources.append(f)
+        for name, data in variants.items():
+            (outdir / f"{name}.yml").write_text(
+                yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=1000), encoding="utf-8")
+            for key in keys:
+                family, generic, size = FONTS[key]
+                f = tmp / f"{name}_{key}.fodt"
+                f.write_text(fodt(data, family, generic, size), encoding="utf-8")
+                sources.append(f)
         profile = tmp / "lo-profile"  # isolated profile: works even if LibreOffice is already open
         soffice(profile, "odt", outdir, sources)
         soffice(profile, PDF_FILTER, outdir, sources)
 
-    for key, (family, _, _) in FONTS.items():
-        for ext in ("odt", "pdf"):
-            out = outdir / f"resume_{key}.{ext}"
-            if not out.is_file() or out.stat().st_size == 0:
-                raise SystemExit(f"expected output missing: {out}")
-            print(f"built {out}")
-        if "--verify-fonts" in argv:
-            verify_fonts(outdir / f"resume_{key}.pdf", family)
+    for name in variants:
+        for key in keys:
+            for ext in ("odt", "pdf"):
+                out = outdir / f"{name}_{key}.{ext}"
+                if not out.is_file() or out.stat().st_size == 0:
+                    raise SystemExit(f"expected output missing: {out}")
+                print(f"built {out}")
+            if verify:
+                verify_fonts(outdir / f"{name}_{key}.pdf", FONTS[key][0])
     return 0
 
 

@@ -1,5 +1,6 @@
-# Example resume values. Copy this file to intake/resume-values.yml,
-# replace the dummy values, and open a pull request.
+# Example resume variant. Copy this folder to a new top-level folder (e.g. general/),
+# replace the dummy values, and open a pull request. A variant may split its
+# sections across several .yml files; they are merged into one before building.
 #
 # Dates are "YYYY-MM" or "YYYY" (quoted). Use "Present" for a current role.
 # Sections marked (optional) can be removed entirely.
