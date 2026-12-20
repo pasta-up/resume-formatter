@@ -12,13 +12,35 @@ A variant can be one file or several (e.g. `personal-info.yml`, `experience.yml`
 - lists are concatenated (so `employment-history` can be split across files)
 - the same plain value set in two files is an error
 
+## Contact info and audience
+
+Email and phone never live in the YAML. Instead, `personal-info` holds references to [GitHub environment](https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-deployments/managing-environments-for-deployment) values, chosen by `audience`:
+
+| `audience` | Values come from | Published |
+|---|---|---|
+| `public` (default when missing) | environment **variables** | workflow artifact on PRs, GitHub release on `main` |
+| `private` | environment **secrets** | built only — never uploaded (distribution TBD) |
+
+```yaml
+personal-info:
+  audience: private
+  email: paul_default:private_email   # <environment>:<secret or variable name>
+  phone: omit                         # leave the line out
+```
+
+- A reference is `<environment>:<name>`. Both fields in a variant must use the same environment; the variant's build job runs in it.
+- `omit`, either as the YAML value or as the stored variable/secret value, drops that line from the resume.
+- `email` is required (a reference or `omit`); `phone` is optional.
+- Set values with `gh variable set PUBLIC_EMAIL --env paul_default --body ...` or `gh secret set PRIVATE_EMAIL --env paul_default`. The `example` variant reads `PUBLIC_EMAIL` / `PUBLIC_PHONE` from the `example` environment.
+- The merged `<variant>.yml` keeps the references, never the resolved values.
+
 ## Workflow
 
 1. Create a branch and add or edit a variant folder.
 2. Open a pull request. The **Resume** action:
    - lints the YAML (`yamllint`), merges each variant and validates it against `schema/resume.schema.json`
-   - builds every variant in the default font and attaches the files to the workflow run as the `resume-files` artifact so you can preview them
-3. Merge the PR. The action runs again on `main` and publishes a release tagged `<year>.<n>` (e.g. `2026.1`, `2026.2`; `n` restarts each year) containing, per variant:
+   - builds each variant in its own job, in the default font, and attaches public variants to the workflow run as `resume-<variant>` artifacts so you can preview them
+3. Merge the PR. The action runs again on `main` and, if any variant is public, publishes a release of the public variants tagged `<year>.<n>` (e.g. `2026.1`, `2026.2`; `n` restarts each year) containing, per variant:
 
 | File | Description |
 |---|---|
@@ -41,7 +63,7 @@ PR and push runs build only the default font. For another font (or `all`), run t
 
 | Key | Required | Contents |
 |---|---|---|
-| `personal-info` | yes | `name`, `email` (required); `title`, `phone`, `location`, `links[]` (`label`, `url`) |
+| `personal-info` | yes | `name`, `email` (required); `audience`, `title`, `phone`, `location`, `links[]` (`label`, `url`) — see [Contact info](#contact-info-and-audience) |
 | `professional-statement` | yes | paragraph of text |
 | `technical-skills` | yes | list of `category` + `skills[]` |
 | `employment-history` | yes | list of `company`, `title`, `start-date`, `end-date`; optional `location`, `highlights[]` |
@@ -53,12 +75,13 @@ Dates are quoted `"YYYY-MM"` or `"YYYY"`; `end-date` may be `Present`. Unknown k
 
 ## Run locally
 
-Needs Python 3, LibreOffice and the fonts installed.
+Needs Python 3, LibreOffice and the fonts installed. Contact references resolve from JSON in `RESUME_VARS` (public) or `RESUME_SECRETS` (private), checked against `RESUME_ENVIRONMENT`.
 
 ```sh
 pip install -r requirements.txt
 yamllint -c .yamllint.yml $(python scripts/validate.py --list)
 python scripts/validate.py                                  # all variants
+export RESUME_ENVIRONMENT=example RESUME_VARS='{"PUBLIC_EMAIL":"me@example.com","PUBLIC_PHONE":"omit"}'
 python scripts/build.py dist --verify-fonts                 # all variants, default font
 python scripts/build.py dist example --font all             # one variant, every font
 ```
