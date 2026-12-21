@@ -1,7 +1,8 @@
 name: Resume
 
 # PR:            validate -> build each variant -> upload preview files (public variants only)
-# merge to main: validate -> build each variant -> publish GitHub release <year>.<n> (public variants only)
+# merge to main: validate -> build each variant -> publish GitHub release v<year>.<n> (public variants only)
+#                -> push each variant's PDFs to ghcr.io/<owner>/formatted-resumes/<variant> (v<year>.<n>, latest)
 # PR/push builds only the default font; other fonts need a manual run (Run workflow).
 # Each variant builds in the GitHub environment its email/phone references name (see README).
 # Private variants are built but never uploaded: artifacts on a public repo are downloadable. Distribution TBD.
@@ -147,6 +148,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      packages: write
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -158,11 +160,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # Version <year>.<n>: n is one more than the highest existing tag for this year.
+          # Version v<year>.<n>: n is one more than the highest existing release for this year
+          # (older unprefixed <year>.<n> tags count too, so numbers never repeat).
           year=$(date -u +%Y)
           last=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName -q '.[].tagName' \
-            | sed -n "s/^${year}\.\([0-9]\+\)$/\1/p" | sort -n | tail -1)
-          tag="${year}.$(( ${last:-0} + 1 ))"
+            | sed -n "s/^v\?${year}\.\([0-9]\+\)$/\1/p" | sort -n | tail -1)
+          tag="v${year}.$(( ${last:-0} + 1 ))"
+          echo "TAG=$tag" >> "$GITHUB_ENV"
           {
             echo "Generated from commit ${GITHUB_SHA::7} with font \`$FONT\`."
             echo
@@ -172,7 +176,7 @@ jobs:
               case "$f" in
                 *.pdf) kind="PDF/A (archival, fonts embedded)" ;;
                 *.odt) kind="OpenDocument (editable in LibreOffice/OpenOffice/Word)" ;;
-                *.yml) kind="Merged resume values for the variant" ;;
+                *.yml) kind="Merged values for the variant" ;;
               esac
               echo "| \`$(basename "$f")\` | $kind |"
             done
@@ -180,5 +184,39 @@ jobs:
           gh release create "$tag" dist/* \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
-            --title "Resume $tag" \
+            --title "$tag" \
             --notes-file notes.md
+
+      - uses: oras-project/setup-oras@v2
+        with:
+          version: 1.5.0
+
+      # One package per public variant, holding only that variant's PDFs:
+      #   ghcr.io/<owner>/formatted-resumes/<variant>:<version> and :latest  (see README)
+      # Artifacts are re-downloaded unmerged so each variant's files stay in their own folder.
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: resume-*
+          path: by-variant
+
+      - name: Publish PDFs to GitHub Packages (ghcr.io)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          shopt -s nullglob
+          for dir in by-variant/resume-*/; do
+            variant=$(basename "$dir"); variant=${variant#resume-}
+            image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/formatted-resumes/${variant,,}"
+            pdfs=("$dir"*.pdf)
+            [ ${#pdfs[@]} -gt 0 ] || { echo "::error::no PDFs for variant $variant"; exit 1; }
+            names=("${pdfs[@]##*/}")
+            (cd "$dir" && oras push "$image:$TAG,latest" \
+              --artifact-type application/vnd.pdf-bundle.v1 \
+              --annotation "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+              --annotation "org.opencontainers.image.version=$TAG" \
+              --annotation "org.opencontainers.image.revision=$GITHUB_SHA" \
+              --annotation "org.opencontainers.image.description=$variant PDFs ($FONT)" \
+              "${names[@]/%/:application/pdf}")
+            echo "::notice::Published ${names[*]} to $image:$TAG and :latest"
+          done
