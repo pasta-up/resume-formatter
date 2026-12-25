@@ -9,8 +9,8 @@ name: Resume
 on:
   pull_request:
     paths:
-      - "*/*.yml"
-      - "*/*.yaml"
+      - "resume-inputs/*/*.yml"
+      - "resume-inputs/*/*.yaml"
       - schema/**
       - scripts/**
       - requirements.txt
@@ -19,8 +19,8 @@ on:
   push:
     branches: [main]
     paths:
-      - "*/*.yml"
-      - "*/*.yaml"
+      - "resume-inputs/*/*.yml"
+      - "resume-inputs/*/*.yaml"
       - schema/**
       - scripts/**
       - requirements.txt
@@ -70,7 +70,7 @@ jobs:
       - name: Lint YAML syntax/format
         run: |
           mapfile -t variants < <(python scripts/validate.py --list)
-          [ ${#variants[@]} -gt 0 ] || { echo "::error::no variant folders found"; exit 1; }
+          [ ${#variants[@]} -gt 0 ] || { echo "::error::no variant folders found in resume-inputs/"; exit 1; }
           yamllint -c .yamllint.yml -f github "${variants[@]}"
 
       - name: Merge each variant and validate against schema
@@ -128,7 +128,7 @@ jobs:
             ${{ matrix.audience == 'private' && format('{{"{0}":{1},"{2}":{3}}}',
             matrix.email_name, toJSON(secrets[matrix.email_name]),
             matrix.phone_name, toJSON(secrets[matrix.phone_name])) || '{}' }}
-        run: python scripts/build.py dist "${{ matrix.variant }}" --font "$FONT" --verify-fonts
+        run: python scripts/build.py dist "resume-inputs/${{ matrix.variant }}" --font "$FONT" --verify-fonts
 
       - if: matrix.audience == 'public'
         uses: actions/upload-artifact@v7

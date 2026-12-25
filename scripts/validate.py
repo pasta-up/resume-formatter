@@ -5,7 +5,7 @@ Usage: validate.py [VARIANT_DIR ...]   validate the given variants (default: all
        validate.py --list              print every variant directory, one per line
        validate.py --matrix            print the CI build matrix as JSON (one entry per variant)
 
-A variant is a top-level directory holding .yml files. Its files are merged
+A variant is a directory in resume-inputs/ holding .yml files. Its files are merged
 (in filename order) into one resume before validation; see merge().
 Exits non-zero if any variant fails. Syntax/style is checked separately by yamllint.
 """
@@ -18,7 +18,7 @@ from jsonschema import Draft202012Validator
 
 ROOT = Path(__file__).resolve().parent.parent
 SCHEMA_PATH = ROOT / "schema" / "resume.schema.json"
-NOT_VARIANTS = {"schema", "scripts", "dist"}
+VARIANTS_DIR = ROOT / "resume-inputs"
 CONTACT_FIELDS = ("email", "phone")  # values are "omit" or "<environment>:<variable/secret name>"
 
 
@@ -28,10 +28,11 @@ def yaml_files(directory):
 
 
 def variant_dirs():
-    """Top-level directories containing YAML, excluding tooling and dot-dirs."""
-    return [d for d in sorted(ROOT.iterdir())
-            if d.is_dir() and not d.name.startswith(".") and d.name not in NOT_VARIANTS
-            and yaml_files(d)]
+    """Directories in VARIANTS_DIR containing YAML, excluding dot-dirs."""
+    if not VARIANTS_DIR.is_dir():
+        return []
+    return [d for d in sorted(VARIANTS_DIR.iterdir())
+            if d.is_dir() and not d.name.startswith(".") and yaml_files(d)]
 
 
 def load_yaml(path):
@@ -149,7 +150,7 @@ def main(argv):
             print(f"FAIL {d.name}")
             for e in errors:
                 print(f"  - {e}")
-                print(f"::error file={d.name}::{e}")  # GitHub Actions annotation
+                print(f"::error file={VARIANTS_DIR.name}/{d.name}::{e}")  # GitHub Actions annotation
         else:
             print(f"OK   {d.name}")
     return 1 if failed else 0
