@@ -1,4 +1,4 @@
-# Example resume variant. Copy this folder to a new top-level folder (e.g. general/),
+# Example resume variant. Copy this folder to a new one next to it (e.g. resume-inputs/general/),
 # replace the dummy values, and open a pull request. A variant may split its
 # sections across several .yml files; they are merged into one before building.
 #

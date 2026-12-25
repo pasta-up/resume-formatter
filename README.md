@@ -4,7 +4,7 @@ Turns a YAML file of resume values into formatted resumes, published as a GitHub
 
 ## Variants
 
-Each top-level folder containing `.yml` files is a resume **variant** (`schema/`, `scripts/` and dot-folders excluded). `example/` is the reference variant — copy it to start a new one, e.g. `general/` or `security-focused/`.
+Each folder in `resume-inputs/` containing `.yml` files is a resume **variant** (dot-folders excluded). `resume-inputs/example/` is the reference variant — copy it to start a new one, e.g. `resume-inputs/general/` or `resume-inputs/security-focused/`.
 
 A variant can be one file or several (e.g. `personal-info.yml`, `experience.yml`). Its files are merged in filename order into one resume, which is then validated and built:
 
@@ -36,7 +36,7 @@ personal-info:
 
 ## Workflow
 
-1. Create a branch and add or edit a variant folder.
+1. Create a branch and add or edit a variant folder in `resume-inputs/`.
 2. Open a pull request. The **Resume** action:
    - lints the YAML (`yamllint`), merges each variant and validates it against `schema/resume.schema.json`
    - builds each variant in its own job, in the default font, and attaches public variants to the workflow run as `resume-<variant>` artifacts so you can preview them
@@ -115,7 +115,7 @@ yamllint -c .yamllint.yml $(python scripts/validate.py --list)
 python scripts/validate.py                                  # all variants
 export RESUME_ENVIRONMENT=example RESUME_VARS='{"PUBLIC_EMAIL":"me@example.com","PUBLIC_PHONE":"omit"}'
 python scripts/build.py dist --verify-fonts                 # all variants, default font
-python scripts/build.py dist example --font all             # one variant, every font
+python scripts/build.py dist resume-inputs/example --font all  # one variant, every font
 ```
 
 To add a font, add an entry to `FONTS` in `scripts/build.py`, add its key to the `font` dropdown in the workflow, and install it in the workflow.
