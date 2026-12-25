@@ -2,7 +2,7 @@ name: Resume
 
 # PR:            validate -> build each variant -> upload preview files (public variants only)
 # merge to main: validate -> build each variant -> publish GitHub release v<year>.<n> (public variants only)
-#                -> push each variant's PDFs to ghcr.io/<owner>/formatted-resumes/<variant> (v<year>.<n>, latest)
+#                -> push each variant's PDFs and merged YAML to ghcr.io/<owner>/formatted-resumes/<variant> (v<year>.<n>, latest)
 # PR/push builds only the default font; other fonts need a manual run (Run workflow).
 # Each variant builds in the GitHub environment its email/phone references name (see README).
 # Private variants are built but never uploaded: artifacts on a public repo are downloadable. Distribution TBD.
@@ -191,7 +191,7 @@ jobs:
         with:
           version: 1.5.0
 
-      # One package per public variant, holding only that variant's PDFs:
+      # One package per public variant, holding that variant's PDFs and the merged YAML they were built from:
       #   ghcr.io/<owner>/formatted-resumes/<variant>:<version> and :latest  (see README)
       # Artifacts are re-downloaded unmerged so each variant's files stay in their own folder.
       - uses: actions/download-artifact@v8
@@ -199,7 +199,7 @@ jobs:
           pattern: resume-*
           path: by-variant
 
-      - name: Publish PDFs to GitHub Packages (ghcr.io)
+      - name: Publish PDFs and YAML to GitHub Packages (ghcr.io)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -210,13 +210,14 @@ jobs:
             image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/formatted-resumes/${variant,,}"
             pdfs=("$dir"*.pdf)
             [ ${#pdfs[@]} -gt 0 ] || { echo "::error::no PDFs for variant $variant"; exit 1; }
+            [ -s "$dir$variant.yml" ] || { echo "::error::no merged YAML for variant $variant"; exit 1; }
             names=("${pdfs[@]##*/}")
             (cd "$dir" && oras push "$image:$TAG,latest" \
               --artifact-type application/vnd.pdf-bundle.v1 \
               --annotation "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
               --annotation "org.opencontainers.image.version=$TAG" \
               --annotation "org.opencontainers.image.revision=$GITHUB_SHA" \
-              --annotation "org.opencontainers.image.description=$variant PDFs ($FONT)" \
-              "${names[@]/%/:application/pdf}")
-            echo "::notice::Published ${names[*]} to $image:$TAG and :latest"
+              --annotation "org.opencontainers.image.description=$variant PDFs ($FONT) and source YAML" \
+              "${names[@]/%/:application/pdf}" "$variant.yml:application/yaml")
+            echo "::notice::Published ${names[*]} $variant.yml to $image:$TAG and :latest"
           done

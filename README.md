@@ -49,9 +49,9 @@ personal-info:
 
 `.odt` files are editable in LibreOffice/OpenOffice (and Word). `.pdf` files are PDF/A-2b with fonts embedded; the build fails if a font was substituted.
 
-### Package registry (PDFs)
+### Package registry (PDFs and YAML)
 
-The same run pushes each public variant's PDFs (only the PDFs) to GitHub Packages, one package per variant folder, tagged with the version and `latest`:
+The same run pushes each public variant's PDFs and the merged `<variant>.yml` they were built from to GitHub Packages, one package per variant folder, tagged with the version and `latest`. A tag always holds a matching PDF and YAML, and is the same version as the GitHub release:
 
 ```
 ghcr.io/pasta-up/formatted-resumes/<variant>:v2026.2
@@ -77,7 +77,9 @@ digest=$(curl -s -H "Authorization: Bearer $token" \
 curl -sL -H "Authorization: Bearer $token" "https://ghcr.io/v2/$img/blobs/$digest" -o "$file"
 ```
 
-In a GitHub workflow, use `oras-project/setup-oras` then `oras pull`. PDF names are `<variant>_<font>.pdf`. Package names are the variant folder name in lowercase.
+Set `file=example.yml` to fetch the YAML instead.
+
+In a GitHub workflow, use `oras-project/setup-oras` then `oras pull`. PDF names are `<variant>_<font>.pdf` (media type `application/pdf`); the YAML is `<variant>.yml` (`application/yaml`). Package names are the variant folder name in lowercase.
 
 ### Fonts
 
